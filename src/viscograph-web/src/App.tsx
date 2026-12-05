@@ -1,21 +1,44 @@
 import { AlertTriangle, Loader2, LogOut, Network, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { getGraph, getMe } from './api/apiClient';
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
+import { getChat, getGraph, getMe } from './api/apiClient';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { SignInScreen } from './auth/SignInScreen';
 import { FilterBar } from './components/FilterBar';
+import { RightSidebar } from './components/RightSidebar';
 import { ToastContainer } from './components/ToastContainer';
 import { TopToolbar } from './components/TopToolbar';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
+import { connectGraphHub } from './realtime/graphHubClient';
 import { useGraphStore } from './store/useGraphStore';
 
 function WorkspaceShell() {
-  const { isAuthenticated, devUserKey, entraAccount, signOut } = useAuth();
+  const {
+    authMode,
+    isAuthenticated,
+    devUserKey,
+    entraAccount,
+    signOut,
+    getSignalRToken,
+  } = useAuth();
   const setCurrentUser = useGraphStore((state) => state.setCurrentUser);
   const setGraphSnapshot = useGraphStore((state) => state.setGraphSnapshot);
+  const setChatMessages = useGraphStore((state) => state.setChatMessages);
   const resetSession = useGraphStore((state) => state.resetSession);
 
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
+  const getSignalRTokenRef = useRef(getSignalRToken);
+  useEffect(() => {
+    getSignalRTokenRef.current = getSignalRToken;
+  }, [getSignalRToken]);
+
   const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null);
   const [loadErrorState, setLoadErrorState] = useState<{
     key: string;
@@ -35,12 +58,17 @@ function WorkspaceShell() {
 
     async function loadInitialWorkspace() {
       try {
-        const [me, snapshot] = await Promise.all([getMe(), getGraph()]);
+        const [me, snapshot, messages] = await Promise.all([
+          getMe(),
+          getGraph(),
+          getChat(50),
+        ]);
         if (cancelled) {
           return;
         }
         setCurrentUser(me);
         setGraphSnapshot(snapshot);
+        setChatMessages(messages);
         setLoadErrorState(null);
         setLoadedRequestKey(requestKey);
       } catch (err) {
@@ -63,13 +91,29 @@ function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, setCurrentUser, setGraphSnapshot]);
+  }, [requestKey, setCurrentUser, setGraphSnapshot, setChatMessages]);
 
   const loadError =
     loadErrorState && loadErrorState.key === requestKey
       ? loadErrorState.message
       : null;
   const isLoading = Boolean(requestKey) && loadedRequestKey !== requestKey;
+  const isWorkspaceReady = Boolean(requestKey) && !isLoading && !loadError;
+
+  useEffect(() => {
+    if (!isWorkspaceReady) {
+      return;
+    }
+
+    const session = connectGraphHub({
+      authMode,
+      getSignalRToken: () => getSignalRTokenRef.current(),
+    });
+
+    return () => {
+      session.dispose();
+    };
+  }, [isWorkspaceReady, requestKey, authMode]);
 
   const handleZoomToNode = useCallback((nodeId: string) => {
     canvasRef.current?.zoomToNode(nodeId);
@@ -81,6 +125,9 @@ function WorkspaceShell() {
 
   async function handleSignOut() {
     resetSession();
+    setLoadedRequestKey(null);
+    setLoadErrorState(null);
+    setReloadNonce((n) => n + 1);
     await signOut();
   }
 
@@ -140,7 +187,10 @@ function WorkspaceShell() {
             </div>
           </div>
         ) : (
-          <GraphCanvas ref={canvasRef} />
+          <>
+            <GraphCanvas ref={canvasRef} />
+            <RightSidebar />
+          </>
         )}
       </main>
       <ToastContainer />
@@ -148,11 +198,60 @@ function WorkspaceShell() {
   );
 }
 
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('ViscoGraph render error:', error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="vg-signin-shell vg-canvas-bg">
+          <div className="vg-glass vg-state-card" role="alert">
+            <div className="vg-state-error-icon" aria-hidden="true">
+              <AlertTriangle size={20} />
+            </div>
+            <div className="vg-state-title">Something went wrong</div>
+            <p className="vg-state-subtext">{this.state.error.message}</p>
+            <div className="vg-state-actions">
+              <button
+                type="button"
+                className="vg-btn-primary"
+                onClick={() => window.location.reload()}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>Reload page</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 export function App() {
   return (
-    <AuthProvider>
-      <WorkspaceShell />
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <WorkspaceShell />
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }
 

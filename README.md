@@ -34,6 +34,50 @@ dotnet test ViscoGraph.sln
 npm --prefix src/viscograph-web run build
 ```
 
+## Production Deployment (Entra ID & PostgreSQL)
+
+### 1. Azure Entra ID App Registration
+1. **Register the API app (`ViscoGraph API`):**
+   - Expose an API scope (for example `api://<api-client-id>/Graph.Access`).
+2. **Register the SPA app (`ViscoGraph Web`):**
+   - Add Single-Page Application redirect URIs (for example `https://viscograph.example.com/`).
+   - Grant delegated API permission to `ViscoGraph API` (`Graph.Access`).
+3. **Configure the Backend (`ViscoGraph.Api`):**
+   - Set `Auth:Mode` to `"EntraId"`.
+   - Set `AzureAd:TenantId`, `AzureAd:ClientId`, and `AzureAd:Audience` (e.g. `api://<api-client-id>` or `<api-client-id>` matching your exposed token audience).
+   ```json
+   {
+     "Auth": { "Mode": "EntraId" },
+     "AzureAd": {
+       "Instance": "https://login.microsoftonline.com/",
+       "TenantId": "<your-entra-tenant-id>",
+       "ClientId": "<api-client-id>",
+       "Audience": "api://<api-client-id>"
+     }
+   }
+   ```
+4. **Configure the Frontend (`src/viscograph-web/.env.production`):**
+   ```env
+   VITE_AUTH_MODE=EntraId
+   VITE_ENTRA_TENANT_ID=<your-entra-tenant-id>
+   VITE_ENTRA_CLIENT_ID=<spa-client-id>
+   VITE_ENTRA_API_SCOPE=api://<api-client-id>/Graph.Access
+   ```
+
+### 2. PostgreSQL Database
+Configure `ViscoGraph.Api` to use PostgreSQL via `Database:Provider` and `ConnectionStrings:DefaultConnection` (via `appsettings.Production.json` or environment variables):
+```json
+{
+  "Database": {
+    "Provider": "Postgres"
+  },
+  "ConnectionStrings": {
+    "DefaultConnection": "Host=<pg-host>;Port=5432;Database=viscograph;Username=<pg-user>;Password=<pg-password>;SSL Mode=Require"
+  }
+}
+```
+A single ASP.NET Core instance supports hundreds of concurrent SignalR users using the in-memory `PresenceTracker`. If scaling horizontally across multiple backend instances, enable Azure SignalR Service (or a Redis backplane) and move presence tracking to a shared store.
+
 ## Documentation
 
 - [Documentation Index](./docs/README.md)

@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -252,11 +253,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return acquireEntraToken();
   }, [acquireEntraToken, devUserKey]);
 
-  useEffect(() => {
-    setApiAuthHeadersProvider(getAuthHeaders);
-    return () => {
-      setApiAuthHeadersProvider(null);
-    };
+  const getAuthHeadersRef = useRef(getAuthHeaders);
+
+  useLayoutEffect(() => {
+    getAuthHeadersRef.current = getAuthHeaders;
+    setApiAuthHeadersProvider(() => getAuthHeadersRef.current());
   }, [getAuthHeaders]);
 
   const isAuthenticated = AUTH_MODE === 'DevMock' ? devUserKey !== null : entraAccount !== null;

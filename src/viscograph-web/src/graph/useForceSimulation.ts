@@ -754,13 +754,13 @@ export function useForceSimulation(
       )
       .force(
         'charge',
-        d3.forceManyBody<SimNode>().strength(-360).distanceMax(600),
+        d3.forceManyBody<SimNode>().strength(-460).distanceMax(650),
       )
       .force(
         'collide',
         d3
           .forceCollide<SimNode>()
-          .radius((d) => getCollideRadius(d.type, d.isSubproject) + 14)
+          .radius((d) => getCollideRadius(d.type, d.isSubproject) + 18)
           .strength(0.85),
       )
       .force('x', d3.forceX<SimNode>(0).strength(0.04))
