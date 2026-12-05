@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-viscograph}
+      POSTGRES_USER: ${POSTGRES_USER:-viscograph}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-viscograph_dev_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-viscograph} -d ${POSTGRES_DB:-viscograph}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./src/ViscoGraph.Api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Database__Provider: Postgres
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-viscograph};Username=${POSTGRES_USER:-viscograph};Password=${POSTGRES_PASSWORD:-viscograph_dev_password}
+      Auth__Mode: ${AUTH_MODE:-EntraId}
+      AzureAd__TenantId: ${ENTRA_TENANT_ID:-}
+      AzureAd__ClientId: ${ENTRA_API_CLIENT_ID:-}
+      AzureAd__Audience: ${ENTRA_AUDIENCE:-}
+      DirectorySync__Enabled: ${DIRECTORY_SYNC_ENABLED:-false}
+      DirectorySync__IntervalMinutes: ${DIRECTORY_SYNC_INTERVAL_MINUTES:-60}
+      DirectorySync__TenantId: ${ENTRA_TENANT_ID:-}
+      DirectorySync__ClientId: ${DIRECTORY_SYNC_CLIENT_ID:-}
+      DirectorySync__ClientSecret: ${DIRECTORY_SYNC_CLIENT_SECRET:-}
+      DirectorySync__RootOrganizationName: ${DIRECTORY_SYNC_ROOT_ORG:-Visco}
+
+  web:
+    build:
+      context: ./src/viscograph-web
+      dockerfile: Dockerfile
+      args:
+        VITE_AUTH_MODE: ${VITE_AUTH_MODE:-EntraId}
+        VITE_ENTRA_CLIENT_ID: ${VITE_ENTRA_CLIENT_ID:-}
+        VITE_ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+        VITE_ENTRA_API_SCOPE: ${VITE_ENTRA_API_SCOPE:-}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  postgres_data:

@@ -78,6 +78,44 @@ Configure `ViscoGraph.Api` to use PostgreSQL via `Database:Provider` and `Connec
 ```
 A single ASP.NET Core instance supports hundreds of concurrent SignalR users using the in-memory `PresenceTracker`. If scaling horizontally across multiple backend instances, enable Azure SignalR Service (or a Redis backplane) and move presence tracking to a shared store.
 
+## Phase 2 Capabilities
+
+- **Clickable `@node` Mentions:** Type `@` in group chat to tag graph nodes (`@[Name](node:<guid>)`) and click rendered pills to focus and highlight them on the canvas.
+- **Activity Feed & Undo/Redo:** Append-only `AuditEvents` log streamed live to the sidebar Activity tab, paired with personal `Ctrl+Z` / `Ctrl+Y` undo/redo for node and edge mutations.
+- **Workload & Allocation Cues:** Visual project-load badges on `Person` nodes (`works_on` counts) with quick filtering to spot capacity and available skills.
+- **Saved Views & Filter Presets:** Built-in quick views (*All Visco*, *People & Skills*, *Clients & Projects*, *Software Stack*) and user-saved filter presets.
+- **Shortest-Path Finder & Export:** Highlight the shortest relationship path between any two nodes and export the full graph or filtered subgraph as JSON or CSV.
+- **Entra ID / Microsoft Graph Directory Sync:** Optional background worker synchronizing `Office`, `Department`, `Person`, and `belongs_to` org structure while preserving all manually curated project, client, skill, and software links.
+
+## Docker Compose Quickstart
+
+Run PostgreSQL 17, the ASP.NET Core API, and the Nginx-hosted web app together:
+
+```powershell
+docker compose up --build
+```
+
+Then open `http://localhost:8080`. Pass Entra ID, PostgreSQL, and Directory Sync settings via environment variables (or a `.env` file alongside `docker-compose.yml`), such as `POSTGRES_PASSWORD`, `ENTRA_TENANT_ID`, `ENTRA_API_CLIENT_ID`, `ENTRA_AUDIENCE`, `VITE_AUTH_MODE`, `VITE_ENTRA_CLIENT_ID`, and `VITE_ENTRA_API_SCOPE`.
+
+## Directory Sync Configuration
+
+Enable scheduled read-only Microsoft Graph synchronization (`User.Read.All` application permission) in `appsettings.json` or via environment variables (`DirectorySync__*`):
+
+```json
+{
+  "DirectorySync": {
+    "Enabled": true,
+    "IntervalMinutes": 60,
+    "TenantId": "<your-entra-tenant-id>",
+    "ClientId": "<sync-app-client-id>",
+    "ClientSecret": "<sync-app-client-secret>",
+    "RootOrganizationName": "Visco"
+  }
+}
+```
+
+Directory sync only creates/updates `Organization`, `Office`, `Department`, `Person`, and `belongs_to` edges (plus linking `AppUser.LinkedPersonNodeId`), and never modifies or deletes `Client`, `Project`, `Skill`, `Software`, `works_on`, `uses`, `has_skill`, or `subproject_of` data.
+
 ## Documentation
 
 - [Documentation Index](./docs/README.md)
