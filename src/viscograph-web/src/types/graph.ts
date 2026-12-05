@@ -118,6 +118,38 @@ export interface ChatMessageDto {
   createdAt: string;
 }
 
+export type AuditActionType =
+  | 'NodeCreated'
+  | 'NodeUpdated'
+  | 'NodeDeleted'
+  | 'NodeRestored'
+  | 'EdgeCreated'
+  | 'EdgeUpdated'
+  | 'EdgeDeleted'
+  | 'EdgeRestored';
+
+export interface AuditEventDto {
+  id: string;
+  actorUserId: string;
+  actorName: string;
+  actionType: AuditActionType;
+  entityType: string;
+  entityId: string;
+  entityLabel: string;
+  beforeJson: string | null;
+  afterJson: string | null;
+  createdAt: string;
+}
+
+export interface RestoreNodeRequest {
+  restoreEdgeIds?: string[] | null;
+}
+
+export interface RestoreNodeResponse {
+  node: NodeDto;
+  restoredEdges: EdgeDto[];
+}
+
 export type NodeShapeKind =
   | 'hexagon'
   | 'rounded-square'

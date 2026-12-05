@@ -13,6 +13,7 @@ export function DeleteNodeDialog({ node, onClose }: DeleteNodeDialogProps) {
   const edgesById = useGraphStore((state) => state.edgesById);
   const removeNode = useGraphStore((state) => state.removeNode);
   const selectNode = useGraphStore((state) => state.selectNode);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const [isDeleting, setIsDeleting] = useState(false);
@@ -34,6 +35,11 @@ export function DeleteNodeDialog({ node, onClose }: DeleteNodeDialogProps) {
     try {
       const res = await deleteNode(node.id);
       removeNode(res.nodeId, res.removedEdgeIds);
+      pushUndoEntry({
+        kind: 'deleteNode',
+        node,
+        removedEdgeIds: res.removedEdgeIds,
+      });
       selectNode(null);
       onClose();
     } catch (err) {

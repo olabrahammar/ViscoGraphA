@@ -7,6 +7,7 @@ import {
   NODE_TYPE_META,
   type NodeDto,
   type NodeType,
+  type UpdateNodeRequest,
 } from '../types/graph';
 
 export interface EditNodeModalProps {
@@ -18,6 +19,7 @@ export function EditNodeModal({ node, onClose }: EditNodeModalProps) {
   const visibleTypes = useGraphStore((state) => state.visibleTypes);
   const toggleVisibleType = useGraphStore((state) => state.toggleVisibleType);
   const upsertNode = useGraphStore((state) => state.upsertNode);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const [name, setName] = useState(node.name);
@@ -37,17 +39,36 @@ export function EditNodeModal({ node, onClose }: EditNodeModalProps) {
     setIsSubmitting(true);
     setError(null);
 
+    const before: UpdateNodeRequest = {
+      type: node.type,
+      name: node.name,
+      description: node.description ?? null,
+    };
+    const after: UpdateNodeRequest = {
+      type,
+      name: trimmedName,
+      description: description.trim() || null,
+    };
+
     try {
-      const updated = await updateNode(node.id, {
-        name: trimmedName,
-        type,
-        description: description.trim() || null,
-      });
+      const updated = await updateNode(node.id, after);
 
       if (!visibleTypes[updated.type]) {
         toggleVisibleType(updated.type);
       }
       upsertNode(updated);
+      if (
+        before.type !== after.type ||
+        before.name !== after.name ||
+        (before.description ?? null) !== (after.description ?? null)
+      ) {
+        pushUndoEntry({
+          kind: 'updateNode',
+          nodeId: node.id,
+          before,
+          after,
+        });
+      }
       onClose();
     } catch (err) {
       const message =

@@ -35,6 +35,7 @@ export function CanvasContextMenu({
   const setSpawnHint = useGraphStore((state) => state.setSpawnHint);
   const upsertNode = useGraphStore((state) => state.upsertNode);
   const selectNode = useGraphStore((state) => state.selectNode);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const isGraphEmpty = Object.keys(nodesById).length === 0;
@@ -79,6 +80,11 @@ export function CanvasContextMenu({
         toggleVisibleType(res.node.type);
       }
       upsertNode(res.node);
+      pushUndoEntry({
+        kind: 'createNode',
+        node: res.node,
+        edge: res.edge ?? null,
+      });
       selectNode(res.node.id);
       onClose();
     } catch (err) {

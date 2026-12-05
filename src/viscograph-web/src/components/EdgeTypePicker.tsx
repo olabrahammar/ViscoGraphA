@@ -37,6 +37,7 @@ export function EdgeTypePicker({
   onClose,
 }: EdgeTypePickerProps) {
   const upsertEdge = useGraphStore((state) => state.upsertEdge);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const [isFlipped, setIsFlipped] = useState(false);
@@ -79,6 +80,7 @@ export function EdgeTypePicker({
         type: edgeType,
       });
       upsertEdge(created);
+      pushUndoEntry({ kind: 'createEdge', edge: created });
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {

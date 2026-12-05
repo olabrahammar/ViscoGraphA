@@ -5,9 +5,16 @@ import {
   Network,
   Pencil,
   PinOff,
+  Redo2,
   Tag,
+  Undo2,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
+import {
+  describeUndoEntry,
+  performRedo,
+  performUndo,
+} from '../store/undoManager';
 import { useGraphStore } from '../store/useGraphStore';
 import { SearchBox } from './SearchBox';
 
@@ -22,12 +29,17 @@ export function TopToolbar({ onZoomToNode, onFitAll }: TopToolbarProps) {
   const mode = useGraphStore((state) => state.mode);
   const showEdgeLabels = useGraphStore((state) => state.showEdgeLabels);
   const pinnedNodeIds = useGraphStore((state) => state.pinnedNodeIds);
+  const undoStack = useGraphStore((state) => state.undoStack);
+  const redoStack = useGraphStore((state) => state.redoStack);
+  const isUndoRedoBusy = useGraphStore((state) => state.isUndoRedoBusy);
   const setMode = useGraphStore((state) => state.setMode);
   const setShowEdgeLabels = useGraphStore((state) => state.setShowEdgeLabels);
   const clearAllPins = useGraphStore((state) => state.clearAllPins);
   const resetSession = useGraphStore((state) => state.resetSession);
 
   const pinnedCount = Object.keys(pinnedNodeIds).length;
+  const topUndo = undoStack[undoStack.length - 1];
+  const topRedo = redoStack[redoStack.length - 1];
 
   const displayLabel =
     currentUser?.displayName ??
@@ -96,6 +108,37 @@ export function TopToolbar({ onZoomToNode, onFitAll }: TopToolbarProps) {
           <Tag size={14} aria-hidden="true" />
           <span>Labels</span>
         </button>
+
+        <div className="vg-undo-redo-group" role="group" aria-label="Undo and redo">
+          <button
+            type="button"
+            className="vg-tool-btn vg-tool-btn-icon"
+            onClick={() => void performUndo()}
+            disabled={!topUndo || isUndoRedoBusy}
+            title={
+              topUndo
+                ? `Undo ${describeUndoEntry(topUndo)} (Ctrl+Z)`
+                : 'Nothing to undo (Ctrl+Z)'
+            }
+            aria-label="Undo"
+          >
+            <Undo2 size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="vg-tool-btn vg-tool-btn-icon"
+            onClick={() => void performRedo()}
+            disabled={!topRedo || isUndoRedoBusy}
+            title={
+              topRedo
+                ? `Redo ${describeUndoEntry(topRedo)} (Ctrl+Y)`
+                : 'Nothing to redo (Ctrl+Y)'
+            }
+            aria-label="Redo"
+          >
+            <Redo2 size={14} aria-hidden="true" />
+          </button>
+        </div>
 
         {pinnedCount > 0 && (
           <button

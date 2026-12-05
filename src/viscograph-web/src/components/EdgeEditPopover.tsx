@@ -38,6 +38,7 @@ export function EdgeEditPopover({
 }: EdgeEditPopoverProps) {
   const upsertEdge = useGraphStore((state) => state.upsertEdge);
   const removeEdge = useGraphStore((state) => state.removeEdge);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -66,10 +67,17 @@ export function EdgeEditPopover({
       return;
     }
 
+    const beforeType = edge.type;
     setIsSubmitting(true);
     try {
       const updated = await updateEdge(edge.id, { type: nextType });
       upsertEdge(updated);
+      pushUndoEntry({
+        kind: 'updateEdge',
+        edgeId: edge.id,
+        beforeType,
+        afterType: updated.type,
+      });
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -92,6 +100,7 @@ export function EdgeEditPopover({
     try {
       await deleteEdge(edge.id);
       removeEdge(edge.id);
+      pushUndoEntry({ kind: 'deleteEdge', edge });
       onClose();
     } catch (err) {
       const message =

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   ALL_NODE_TYPES,
+  type AuditEventDto,
   type ChatMessageDto,
   type EdgeDto,
   type GraphSnapshotDto,
@@ -9,6 +10,7 @@ import {
   type OnlineUserDto,
   type UserDto,
 } from '../types/graph';
+import type { UndoEntry } from './undoManager';
 
 export type ConnectionState = 'connected' | 'reconnecting' | 'disconnected';
 export type GraphMode = 'explore' | 'edit';
@@ -33,6 +35,10 @@ export interface GraphState {
   edgesById: Record<string, EdgeDto>;
   onlineUsers: OnlineUserDto[];
   chatMessages: ChatMessageDto[];
+  auditEvents: AuditEventDto[];
+  undoStack: UndoEntry[];
+  redoStack: UndoEntry[];
+  isUndoRedoBusy: boolean;
   connectionState: ConnectionState;
 
   // Local UI state
@@ -65,6 +71,12 @@ export interface GraphState {
   setOnlineUsers: (users: OnlineUserDto[]) => void;
   setChatMessages: (messages: ChatMessageDto[]) => void;
   appendChatMessage: (message: ChatMessageDto) => void;
+  setAuditEvents: (events: AuditEventDto[]) => void;
+  prependAuditEvent: (event: AuditEventDto) => void;
+  pushUndoEntry: (entry: UndoEntry) => void;
+  setUndoRedoBusy: (busy: boolean) => void;
+  applyUndoResult: (entry: UndoEntry, pushToRedo: boolean) => void;
+  applyRedoResult: (entry: UndoEntry, pushToUndo: boolean) => void;
   setConnectionState: (connectionState: ConnectionState) => void;
   addToast: (kind: ToastKind, message: string) => string;
   dismissToast: (id: string) => void;
@@ -86,12 +98,19 @@ function createToastId(): string {
   return `toast-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+const MAX_AUDIT_EVENTS = 100;
+const MAX_UNDO_STACK = 30;
+
 const INITIAL_DATA_AND_UI = {
   currentUser: null as UserDto | null,
   nodesById: {} as Record<string, NodeDto>,
   edgesById: {} as Record<string, EdgeDto>,
   onlineUsers: [] as OnlineUserDto[],
   chatMessages: [] as ChatMessageDto[],
+  auditEvents: [] as AuditEventDto[],
+  undoStack: [] as UndoEntry[],
+  redoStack: [] as UndoEntry[],
+  isUndoRedoBusy: false,
   connectionState: 'disconnected' as ConnectionState,
   mode: 'explore' as GraphMode,
   selectedNodeId: null as string | null,
@@ -290,6 +309,78 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       }
       return {
         chatMessages: [...state.chatMessages, message],
+      };
+    }),
+
+  setAuditEvents: (events) =>
+    set(() => {
+      const seen = new Set<string>();
+      const deduped: AuditEventDto[] = [];
+      for (const event of events) {
+        if (!seen.has(event.id)) {
+          seen.add(event.id);
+          deduped.push(event);
+          if (deduped.length >= MAX_AUDIT_EVENTS) {
+            break;
+          }
+        }
+      }
+      return { auditEvents: deduped };
+    }),
+
+  prependAuditEvent: (event) =>
+    set((state) => {
+      if (state.auditEvents.some((existing) => existing.id === event.id)) {
+        return state;
+      }
+      return {
+        auditEvents: [event, ...state.auditEvents].slice(0, MAX_AUDIT_EVENTS),
+      };
+    }),
+
+  pushUndoEntry: (entry) =>
+    set((state) => ({
+      undoStack: [...state.undoStack, entry].slice(-MAX_UNDO_STACK),
+      redoStack: [],
+    })),
+
+  setUndoRedoBusy: (busy) => set({ isUndoRedoBusy: busy }),
+
+  applyUndoResult: (entry, pushToRedo) =>
+    set((state) => {
+      const idx = state.undoStack.lastIndexOf(entry);
+      if (idx === -1) {
+        return state;
+      }
+      const nextUndoStack = [
+        ...state.undoStack.slice(0, idx),
+        ...state.undoStack.slice(idx + 1),
+      ];
+      const nextRedoStack = pushToRedo
+        ? [...state.redoStack, entry].slice(-MAX_UNDO_STACK)
+        : state.redoStack;
+      return {
+        undoStack: nextUndoStack,
+        redoStack: nextRedoStack,
+      };
+    }),
+
+  applyRedoResult: (entry, pushToUndo) =>
+    set((state) => {
+      const idx = state.redoStack.lastIndexOf(entry);
+      if (idx === -1) {
+        return state;
+      }
+      const nextRedoStack = [
+        ...state.redoStack.slice(0, idx),
+        ...state.redoStack.slice(idx + 1),
+      ];
+      const nextUndoStack = pushToUndo
+        ? [...state.undoStack, entry].slice(-MAX_UNDO_STACK)
+        : state.undoStack;
+      return {
+        redoStack: nextRedoStack,
+        undoStack: nextUndoStack,
       };
     }),
 

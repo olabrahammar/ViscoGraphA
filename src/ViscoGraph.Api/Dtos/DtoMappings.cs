@@ -33,4 +33,17 @@ public static class DtoMappings
             message.AuthorName,
             message.Content,
             message.CreatedAt);
+
+    public static AuditEventDto ToDto(this AuditEvent auditEvent) =>
+        new(
+            auditEvent.Id,
+            auditEvent.ActorUserId,
+            auditEvent.ActorName,
+            auditEvent.ActionType,
+            auditEvent.EntityType,
+            auditEvent.EntityId,
+            auditEvent.EntityLabel,
+            auditEvent.BeforeJson,
+            auditEvent.AfterJson,
+            auditEvent.CreatedAt);
 }

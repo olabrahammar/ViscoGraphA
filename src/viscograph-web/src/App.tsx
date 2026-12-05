@@ -8,7 +8,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from 'react';
-import { getChat, getGraph, getMe } from './api/apiClient';
+import { getAudit, getChat, getGraph, getMe } from './api/apiClient';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { SignInScreen } from './auth/SignInScreen';
 import { FilterBar } from './components/FilterBar';
@@ -17,6 +17,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TopToolbar } from './components/TopToolbar';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
 import { connectGraphHub } from './realtime/graphHubClient';
+import { performRedo, performUndo } from './store/undoManager';
 import { useGraphStore } from './store/useGraphStore';
 
 function WorkspaceShell() {
@@ -31,6 +32,7 @@ function WorkspaceShell() {
   const setCurrentUser = useGraphStore((state) => state.setCurrentUser);
   const setGraphSnapshot = useGraphStore((state) => state.setGraphSnapshot);
   const setChatMessages = useGraphStore((state) => state.setChatMessages);
+  const setAuditEvents = useGraphStore((state) => state.setAuditEvents);
   const resetSession = useGraphStore((state) => state.resetSession);
 
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
@@ -58,10 +60,11 @@ function WorkspaceShell() {
 
     async function loadInitialWorkspace() {
       try {
-        const [me, snapshot, messages] = await Promise.all([
+        const [me, snapshot, messages, audit] = await Promise.all([
           getMe(),
           getGraph(),
           getChat(50),
+          getAudit(50),
         ]);
         if (cancelled) {
           return;
@@ -69,6 +72,7 @@ function WorkspaceShell() {
         setCurrentUser(me);
         setGraphSnapshot(snapshot);
         setChatMessages(messages);
+        setAuditEvents(audit);
         setLoadErrorState(null);
         setLoadedRequestKey(requestKey);
       } catch (err) {
@@ -91,7 +95,13 @@ function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, setCurrentUser, setGraphSnapshot, setChatMessages]);
+  }, [
+    requestKey,
+    setCurrentUser,
+    setGraphSnapshot,
+    setChatMessages,
+    setAuditEvents,
+  ]);
 
   const loadError =
     loadErrorState && loadErrorState.key === requestKey
@@ -114,6 +124,48 @@ function WorkspaceShell() {
       session.dispose();
     };
   }, [isWorkspaceReady, requestKey, authMode]);
+
+  useEffect(() => {
+    if (!isWorkspaceReady) {
+      return;
+    }
+
+    function handleGlobalUndoRedo(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+        return;
+      }
+
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (
+          target.isContentEditable ||
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT'
+        ) {
+          return;
+        }
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        void performUndo();
+      } else if (
+        (key === 'z' && event.shiftKey) ||
+        (key === 'y' && !event.shiftKey)
+      ) {
+        event.preventDefault();
+        void performRedo();
+      }
+    }
+
+    window.addEventListener('keydown', handleGlobalUndoRedo);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalUndoRedo);
+    };
+  }, [isWorkspaceReady]);
 
   const handleZoomToNode = useCallback((nodeId: string) => {
     canvasRef.current?.zoomToNode(nodeId);
@@ -189,7 +241,7 @@ function WorkspaceShell() {
         ) : (
           <>
             <GraphCanvas ref={canvasRef} />
-            <RightSidebar />
+            <RightSidebar onZoomToNode={handleZoomToNode} />
           </>
         )}
       </main>

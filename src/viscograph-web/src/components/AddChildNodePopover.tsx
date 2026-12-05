@@ -43,6 +43,7 @@ export function AddChildNodePopover({
   const upsertNode = useGraphStore((state) => state.upsertNode);
   const upsertEdge = useGraphStore((state) => state.upsertEdge);
   const selectNode = useGraphStore((state) => state.selectNode);
+  const pushUndoEntry = useGraphStore((state) => state.pushUndoEntry);
   const addToast = useGraphStore((state) => state.addToast);
 
   const presets = useMemo(() => getChildPresets(parent.type), [parent.type]);
@@ -124,6 +125,11 @@ export function AddChildNodePopover({
       if (res.edge) {
         upsertEdge(res.edge);
       }
+      pushUndoEntry({
+        kind: 'createNode',
+        node: res.node,
+        edge: res.edge ?? null,
+      });
       selectNode(res.node.id);
       onClose();
     } catch (err) {

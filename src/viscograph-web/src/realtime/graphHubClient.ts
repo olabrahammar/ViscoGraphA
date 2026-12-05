@@ -4,10 +4,11 @@ import {
   HubConnectionState,
   LogLevel,
 } from '@microsoft/signalr';
-import { getChat, getGraph } from '../api/apiClient';
+import { getAudit, getChat, getGraph } from '../api/apiClient';
 import type { AuthMode } from '../auth/AuthProvider';
 import { useGraphStore } from '../store/useGraphStore';
 import type {
+  AuditEventDto,
   ChatMessageDto,
   DeleteNodeResponse,
   EdgeDto,
@@ -133,6 +134,12 @@ export function connectGraphHub({
       }
     });
 
+    builtConnection.on('AuditEventCreated', (event: AuditEventDto) => {
+      if (!disposed) {
+        useGraphStore.getState().prependAuditEvent(event);
+      }
+    });
+
     builtConnection.onreconnecting(() => {
       if (!disposed) {
         useGraphStore.getState().setConnectionState('reconnecting');
@@ -145,9 +152,10 @@ export function connectGraphHub({
       }
       useGraphStore.getState().setConnectionState('connected');
       try {
-        const [snapshot, messages] = await Promise.all([
+        const [snapshot, messages, auditEvents] = await Promise.all([
           getGraph(),
           getChat(50),
+          getAudit(50),
         ]);
         if (disposed) {
           return;
@@ -155,6 +163,7 @@ export function connectGraphHub({
         const store = useGraphStore.getState();
         store.setGraphSnapshot(snapshot);
         store.setChatMessages(messages);
+        store.setAuditEvents(auditEvents);
       } catch (err) {
         if (!disposed) {
           useGraphStore

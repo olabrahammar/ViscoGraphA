@@ -1,4 +1,5 @@
 import type {
+  AuditEventDto,
   ChatMessageDto,
   CreateEdgeRequest,
   CreateNodeRequest,
@@ -7,6 +8,8 @@ import type {
   EdgeDto,
   GraphSnapshotDto,
   NodeDto,
+  RestoreNodeRequest,
+  RestoreNodeResponse,
   UpdateEdgeRequest,
   UpdateNodeRequest,
   UserDto,
@@ -77,10 +80,13 @@ export interface ApiClient {
   createNode: (req: CreateNodeRequest) => Promise<CreateNodeResponse>;
   updateNode: (id: string, req: UpdateNodeRequest) => Promise<NodeDto>;
   deleteNode: (id: string) => Promise<DeleteNodeResponse>;
+  restoreNode: (id: string, restoreEdgeIds?: string[] | null) => Promise<RestoreNodeResponse>;
   createEdge: (req: CreateEdgeRequest) => Promise<EdgeDto>;
   updateEdge: (id: string, req: UpdateEdgeRequest) => Promise<EdgeDto>;
   deleteEdge: (id: string) => Promise<void>;
+  restoreEdge: (id: string) => Promise<EdgeDto>;
   getChat: (limit?: number) => Promise<ChatMessageDto[]>;
+  getAudit: (limit?: number) => Promise<AuditEventDto[]>;
 }
 
 export function createApiClient(getHeaders: AuthHeadersProvider): ApiClient {
@@ -134,6 +140,16 @@ export function createApiClient(getHeaders: AuthHeadersProvider): ApiClient {
       request<DeleteNodeResponse>(`/api/nodes/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+    restoreNode: (id: string, restoreEdgeIds?: string[] | null) => {
+      const body: RestoreNodeRequest = { restoreEdgeIds: restoreEdgeIds ?? null };
+      return request<RestoreNodeResponse>(
+        `/api/nodes/${encodeURIComponent(id)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        },
+      );
+    },
     createEdge: (req: CreateEdgeRequest) =>
       request<EdgeDto>('/api/edges', {
         method: 'POST',
@@ -148,9 +164,17 @@ export function createApiClient(getHeaders: AuthHeadersProvider): ApiClient {
       request<void>(`/api/edges/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+    restoreEdge: (id: string) =>
+      request<EdgeDto>(`/api/edges/${encodeURIComponent(id)}/restore`, {
+        method: 'POST',
+      }),
     getChat: (limit = 50) => {
       const params = new URLSearchParams({ limit: String(limit) });
       return request<ChatMessageDto[]>(`/api/chat?${params.toString()}`);
+    },
+    getAudit: (limit = 50) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      return request<AuditEventDto[]>(`/api/audit?${params.toString()}`);
     },
   };
 }
@@ -167,7 +191,10 @@ export const getGraph = defaultClient.getGraph;
 export const createNode = defaultClient.createNode;
 export const updateNode = defaultClient.updateNode;
 export const deleteNode = defaultClient.deleteNode;
+export const restoreNode = defaultClient.restoreNode;
 export const createEdge = defaultClient.createEdge;
 export const updateEdge = defaultClient.updateEdge;
 export const deleteEdge = defaultClient.deleteEdge;
+export const restoreEdge = defaultClient.restoreEdge;
 export const getChat = defaultClient.getChat;
+export const getAudit = defaultClient.getAudit;

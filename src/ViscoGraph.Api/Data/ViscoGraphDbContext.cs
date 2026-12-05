@@ -10,6 +10,7 @@ public class ViscoGraphDbContext(DbContextOptions<ViscoGraphDbContext> options) 
     public DbSet<GraphNode> GraphNodes => Set<GraphNode>();
     public DbSet<GraphEdge> GraphEdges => Set<GraphEdge>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -66,6 +67,19 @@ public class ViscoGraphDbContext(DbContextOptions<ViscoGraphDbContext> options) 
                 .HasForeignKey(m => m.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(m => m.CreatedAt);
+        });
+
+        modelBuilder.Entity<AuditEvent>(entity =>
+        {
+            entity.Property(e => e.ActorName).HasMaxLength(120).IsRequired();
+            entity.Property(e => e.ActionType).HasConversion<string>().HasMaxLength(40);
+            entity.Property(e => e.EntityType).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.EntityLabel).HasMaxLength(200).IsRequired();
+            entity.HasOne(e => e.ActorUser)
+                .WithMany()
+                .HasForeignKey(e => e.ActorUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => e.CreatedAt);
         });
 
         if (Database.IsSqlite())
