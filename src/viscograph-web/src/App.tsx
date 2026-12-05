@@ -4,6 +4,7 @@ import { getGraph, getMe } from './api/apiClient';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { SignInScreen } from './auth/SignInScreen';
 import { FilterBar } from './components/FilterBar';
+import { ToastContainer } from './components/ToastContainer';
 import { TopToolbar } from './components/TopToolbar';
 import { GraphCanvas, type GraphCanvasHandle } from './graph/GraphCanvas';
 import { useGraphStore } from './store/useGraphStore';
@@ -142,6 +143,7 @@ function WorkspaceShell() {
           <GraphCanvas ref={canvasRef} />
         )}
       </main>
+      <ToastContainer />
     </div>
   );
 }

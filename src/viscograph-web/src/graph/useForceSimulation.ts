@@ -297,14 +297,81 @@ function renderNodeShapeContent(
   group.append('title').text(`${node.name} · ${meta.label}`);
 }
 
+export interface DraftEdgeState {
+  sourceNodeId: string;
+  targetNodeId: string | null;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface NodeScreenPosition {
+  x: number;
+  y: number;
+  halfWidth: number;
+  halfHeight: number;
+}
+
+export interface UseForceSimulationOptions {
+  onDraftChange?: (draft: DraftEdgeState | null) => void;
+  onDraftComplete?: (sourceNodeId: string, targetNodeId: string) => void;
+  onEdgeClick?: (edgeId: string, midpointWorld: { x: number; y: number }) => void;
+}
+
 export interface UseForceSimulationResult {
   zoomToNode: (nodeId: string) => void;
   fitAll: () => void;
   reheat: () => void;
+  getNodeScreenPosition: (nodeId: string) => NodeScreenPosition | null;
+  getNodeWorldPosition: (nodeId: string) => { x: number; y: number } | null;
+  screenToWorld: (clientX: number, clientY: number) => { x: number; y: number } | null;
+  worldToScreen: (worldX: number, worldY: number) => { x: number; y: number };
+  subscribePositions: (listener: () => void) => () => void;
+  cancelDraft: () => void;
+}
+
+function getSourceEventClientCoords(
+  sourceEvent: unknown,
+): { clientX: number; clientY: number } | null {
+  if (!sourceEvent || typeof sourceEvent !== 'object') {
+    return null;
+  }
+  const ev = sourceEvent as {
+    clientX?: number;
+    clientY?: number;
+    touches?: ArrayLike<{ clientX: number; clientY: number }>;
+    changedTouches?: ArrayLike<{ clientX: number; clientY: number }>;
+  };
+  if (typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+    return { clientX: ev.clientX, clientY: ev.clientY };
+  }
+  const touch = ev.touches?.[0] ?? ev.changedTouches?.[0];
+  if (touch) {
+    return { clientX: touch.clientX, clientY: touch.clientY };
+  }
+  return null;
+}
+
+function distanceToNodeBoundary(
+  wx: number,
+  wy: number,
+  node: SimNode,
+): number {
+  const nx = node.x ?? 0;
+  const ny = node.y ?? 0;
+  const geom = getNodeGeometry(node.type, node.isSubproject);
+  if (geom.kind === 'circle') {
+    return Math.hypot(wx - nx, wy - ny) - geom.radius;
+  }
+  const dx = Math.max(0, Math.abs(wx - nx) - geom.width / 2);
+  const dy = Math.max(0, Math.abs(wy - ny) - geom.height / 2);
+  return Math.hypot(dx, dy);
 }
 
 export function useForceSimulation(
   svgRef: RefObject<SVGSVGElement | null>,
+  options: UseForceSimulationOptions = {},
 ): UseForceSimulationResult {
   const nodesById = useGraphStore((state) => state.nodesById);
   const edgesById = useGraphStore((state) => state.edgesById);
@@ -313,6 +380,7 @@ export function useForceSimulation(
   const selectedNodeId = useGraphStore((state) => state.selectedNodeId);
   const focusDepth = useGraphStore((state) => state.focusDepth);
   const showEdgeLabels = useGraphStore((state) => state.showEdgeLabels);
+  const mode = useGraphStore((state) => state.mode);
   const selectNode = useGraphStore((state) => state.selectNode);
   const togglePinNode = useGraphStore((state) => state.togglePinNode);
   const consumeSpawnHint = useGraphStore((state) => state.consumeSpawnHint);
@@ -324,12 +392,19 @@ export function useForceSimulation(
   const hasCenteredRef = useRef(false);
   const hasAutoFittedRef = useRef(false);
   const spawnCounterRef = useRef(0);
+  const positionListenersRef = useRef<Set<() => void>>(new Set());
+  const rafPendingRef = useRef<number | null>(null);
+  const draftCancelledRef = useRef(false);
 
   const pinnedIdsRef = useRef(pinnedNodeIds);
   const visibleTypesRef = useRef(visibleTypes);
   const selectNodeRef = useRef(selectNode);
   const togglePinNodeRef = useRef(togglePinNode);
   const showEdgeLabelsRef = useRef(showEdgeLabels);
+  const modeRef = useRef(mode);
+  const onDraftChangeRef = useRef(options.onDraftChange);
+  const onDraftCompleteRef = useRef(options.onDraftComplete);
+  const onEdgeClickRef = useRef(options.onEdgeClick);
 
   useEffect(() => {
     pinnedIdsRef.current = pinnedNodeIds;
@@ -337,12 +412,20 @@ export function useForceSimulation(
     selectNodeRef.current = selectNode;
     togglePinNodeRef.current = togglePinNode;
     showEdgeLabelsRef.current = showEdgeLabels;
+    modeRef.current = mode;
+    onDraftChangeRef.current = options.onDraftChange;
+    onDraftCompleteRef.current = options.onDraftComplete;
+    onEdgeClickRef.current = options.onEdgeClick;
   }, [
     pinnedNodeIds,
     visibleTypes,
     selectNode,
     togglePinNode,
     showEdgeLabels,
+    mode,
+    options.onDraftChange,
+    options.onDraftComplete,
+    options.onEdgeClick,
   ]);
 
   // Derived visible data & neighborhood focus sets
@@ -378,6 +461,21 @@ export function useForceSimulation(
     };
   }, [nodesById, edgesById, visibleTypes, selectedNodeId, focusDepth]);
 
+  const schedulePositionNotify = useCallback(() => {
+    if (
+      positionListenersRef.current.size === 0 ||
+      rafPendingRef.current !== null
+    ) {
+      return;
+    }
+    rafPendingRef.current = window.requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      for (const listener of positionListenersRef.current) {
+        listener();
+      }
+    });
+  }, []);
+
   const updateTickPositions = useCallback(() => {
     const svgEl = svgRef.current;
     if (!svgEl) {
@@ -393,12 +491,18 @@ export function useForceSimulation(
 
     svg
       .select<SVGGElement>('g.vg-edges')
-      .selectAll<SVGLineElement, SimLink>('line.vg-graph-edge')
+      .selectAll<SVGGElement, SimLink>('g.vg-graph-edge-group')
       .each(function (d) {
         const source = d.source as SimNode;
         const target = d.target as SimNode;
         const clipped = clipEdgeEndpoints(source, target);
-        d3.select(this)
+        const g = d3.select(this);
+        g.select('line.vg-graph-edge-hit')
+          .attr('x1', clipped.x1)
+          .attr('y1', clipped.y1)
+          .attr('x2', clipped.x2)
+          .attr('y2', clipped.y2);
+        g.select('line.vg-graph-edge')
           .attr('x1', clipped.x1)
           .attr('y1', clipped.y1)
           .attr('x2', clipped.x2)
@@ -417,7 +521,9 @@ export function useForceSimulation(
           return `translate(${mx}, ${my})`;
         });
     }
-  }, [svgRef]);
+
+    schedulePositionNotify();
+  }, [svgRef, schedulePositionNotify]);
 
   const fitAll = useCallback(() => {
     const svgEl = svgRef.current;
@@ -523,6 +629,80 @@ export function useForceSimulation(
     sim.alpha(0.6).restart();
   }, []);
 
+  const getNodeWorldPosition = useCallback((nodeId: string) => {
+    const node = nodesMapRef.current.get(nodeId);
+    if (!node) {
+      return null;
+    }
+    return {
+      x: node.x ?? 0,
+      y: node.y ?? 0,
+    };
+  }, []);
+
+  const getNodeScreenPosition = useCallback((nodeId: string) => {
+    const node = nodesMapRef.current.get(nodeId);
+    if (!node) {
+      return null;
+    }
+    const transform = zoomTransformRef.current;
+    const geom = getNodeGeometry(node.type, node.isSubproject);
+    const halfWidth =
+      (geom.kind === 'circle' ? geom.radius : geom.width / 2) * transform.k;
+    const halfHeight =
+      (geom.kind === 'circle' ? geom.radius : geom.height / 2) * transform.k;
+
+    return {
+      x: transform.applyX(node.x ?? 0),
+      y: transform.applyY(node.y ?? 0),
+      halfWidth,
+      halfHeight,
+    };
+  }, []);
+
+  const screenToWorld = useCallback(
+    (clientX: number, clientY: number) => {
+      const svgEl = svgRef.current;
+      if (!svgEl) {
+        return null;
+      }
+      const rect = svgEl.getBoundingClientRect();
+      const [x, y] = zoomTransformRef.current.invert([
+        clientX - rect.left,
+        clientY - rect.top,
+      ]);
+      return { x, y };
+    },
+    [svgRef],
+  );
+
+  const worldToScreen = useCallback((worldX: number, worldY: number) => {
+    const transform = zoomTransformRef.current;
+    return {
+      x: transform.applyX(worldX),
+      y: transform.applyY(worldY),
+    };
+  }, []);
+
+  const subscribePositions = useCallback((listener: () => void) => {
+    positionListenersRef.current.add(listener);
+    return () => {
+      positionListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const cancelDraft = useCallback(() => {
+    draftCancelledRef.current = true;
+    const svgEl = svgRef.current;
+    if (svgEl) {
+      d3.select(svgEl)
+        .select<SVGGElement>('g.vg-nodes')
+        .selectAll<SVGGElement, SimNode>('g.vg-graph-node')
+        .classed('is-draft-target', false);
+    }
+    onDraftChangeRef.current?.(null);
+  }, [svgRef]);
+
   // Initialize simulation & zoom behavior once when SVG mounts
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -539,6 +719,7 @@ export function useForceSimulation(
       .on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
         zoomTransformRef.current = event.transform;
         viewport.attr('transform', event.transform.toString());
+        schedulePositionNotify();
       });
 
     svg.call(zoom);
@@ -592,10 +773,14 @@ export function useForceSimulation(
     return () => {
       simulation.stop();
       simulationRef.current = null;
+      if (rafPendingRef.current !== null) {
+        window.cancelAnimationFrame(rafPendingRef.current);
+        rafPendingRef.current = null;
+      }
       svg.on('.zoom', null);
       svg.on('click', null);
     };
-  }, [svgRef, updateTickPositions]);
+  }, [svgRef, updateTickPositions, schedulePositionNotify]);
 
   // Reconcile graph data, visibility filters, and pin states cleanly
   useEffect(() => {
@@ -755,18 +940,27 @@ export function useForceSimulation(
 
     const svg = d3.select(svgEl);
 
-    // Join edges
+    // Join edges (every edge <g> has a wide invisible hit-target + visible stroke)
     const edgesGroup = svg.select<SVGGElement>('g.vg-edges');
-    edgesGroup
-      .selectAll<SVGLineElement, SimLink>('line.vg-graph-edge')
+    const edgeGroups = edgesGroup
+      .selectAll<SVGGElement, SimLink>('g.vg-graph-edge-group')
       .data(simLinks, (d) => d.id)
-      .join((enter) =>
-        enter
-          .append('line')
+      .join((enter) => {
+        const g = enter.append('g').attr('class', 'vg-graph-edge-group');
+        g.append('line')
+          .attr('class', 'vg-graph-edge-hit')
+          .attr('stroke', 'transparent')
+          .attr('stroke-width', 14)
+          .attr('stroke-linecap', 'round');
+        g.append('line')
           .attr('class', 'vg-graph-edge')
           .attr('stroke-linecap', 'round')
-          .attr('pointer-events', 'none'),
-      )
+          .attr('pointer-events', 'none');
+        return g;
+      });
+
+    edgeGroups
+      .select<SVGLineElement>('line.vg-graph-edge')
       .attr('stroke', (d) => EDGE_TYPE_META[d.type].color)
       .attr('stroke-width', 1.65)
       .attr('stroke-opacity', 0.72)
@@ -774,6 +968,18 @@ export function useForceSimulation(
       .attr('marker-end', (d) =>
         EDGE_TYPE_META[d.type].hasArrow ? `url(#vg-arrow-${d.type})` : null,
       );
+
+    edgeGroups.on('click', (event: MouseEvent, d) => {
+      if (modeRef.current !== 'edit') {
+        return;
+      }
+      event.stopPropagation();
+      const source = d.source as SimNode;
+      const target = d.target as SimNode;
+      const mx = ((source.x ?? 0) + (target.x ?? 0)) / 2;
+      const my = ((source.y ?? 0) + (target.y ?? 0)) / 2;
+      onEdgeClickRef.current?.(d.id, { x: mx, y: my });
+    });
 
     // Join edge midpoint labels
     const edgeLabelsGroup = svg.select<SVGGElement>('g.vg-edge-labels');
@@ -814,16 +1020,27 @@ export function useForceSimulation(
         .text(meta.displayLabel);
     });
 
-    // Drag behavior for nodes
+    // Drag behavior for nodes: physics move in Explore mode, rubber-band draft in Edit mode
     let dragMoved = false;
     let dragStartX = 0;
     let dragStartY = 0;
+    let activeDraftTargetId: string | null = null;
 
     const dragBehavior = d3
       .drag<SVGGElement, SimNode>()
       .on('start', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>, d) => {
         event.sourceEvent.stopPropagation();
         dragMoved = false;
+        activeDraftTargetId = null;
+
+        if (modeRef.current === 'edit') {
+          draftCancelledRef.current = false;
+          const coords = getSourceEventClientCoords(event.sourceEvent);
+          dragStartX = coords?.clientX ?? 0;
+          dragStartY = coords?.clientY ?? 0;
+          return;
+        }
+
         dragStartX = event.x;
         dragStartY = event.y;
         if (!event.active) {
@@ -833,6 +1050,60 @@ export function useForceSimulation(
         d.fy = d.y;
       })
       .on('drag', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>, d) => {
+        if (modeRef.current === 'edit') {
+          if (draftCancelledRef.current) {
+            return;
+          }
+          const coords = getSourceEventClientCoords(event.sourceEvent);
+          if (!coords) {
+            return;
+          }
+          if (
+            !dragMoved &&
+            Math.hypot(coords.clientX - dragStartX, coords.clientY - dragStartY) <= 4
+          ) {
+            return;
+          }
+          dragMoved = true;
+
+          const world = screenToWorld(coords.clientX, coords.clientY);
+          if (!world) {
+            return;
+          }
+
+          let bestTarget: SimNode | null = null;
+          let bestDist = 16;
+          for (const candidate of nodesMapRef.current.values()) {
+            if (
+              candidate.id === d.id ||
+              !visibleTypesRef.current[candidate.type]
+            ) {
+              continue;
+            }
+            const dist = distanceToNodeBoundary(world.x, world.y, candidate);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestTarget = candidate;
+            }
+          }
+
+          activeDraftTargetId = bestTarget?.id ?? null;
+          svg
+            .select<SVGGElement>('g.vg-nodes')
+            .selectAll<SVGGElement, SimNode>('g.vg-graph-node')
+            .classed('is-draft-target', (node) => node.id === activeDraftTargetId);
+
+          onDraftChangeRef.current?.({
+            sourceNodeId: d.id,
+            targetNodeId: activeDraftTargetId,
+            x1: d.x ?? 0,
+            y1: d.y ?? 0,
+            x2: bestTarget ? (bestTarget.x ?? world.x) : world.x,
+            y2: bestTarget ? (bestTarget.y ?? world.y) : world.y,
+          });
+          return;
+        }
+
         if (Math.hypot(event.x - dragStartX, event.y - dragStartY) > 3) {
           dragMoved = true;
         }
@@ -840,6 +1111,23 @@ export function useForceSimulation(
         d.fy = event.y;
       })
       .on('end', (event: d3.D3DragEvent<SVGGElement, SimNode, SimNode>, d) => {
+        if (modeRef.current === 'edit') {
+          svg
+            .select<SVGGElement>('g.vg-nodes')
+            .selectAll<SVGGElement, SimNode>('g.vg-graph-node')
+            .classed('is-draft-target', false);
+
+          const wasCancelled = draftCancelledRef.current;
+          draftCancelledRef.current = false;
+          onDraftChangeRef.current?.(null);
+
+          if (!wasCancelled && dragMoved && activeDraftTargetId) {
+            onDraftCompleteRef.current?.(d.id, activeDraftTargetId);
+          }
+          activeDraftTargetId = null;
+          return;
+        }
+
         if (!event.active) {
           simulation.alphaTarget(0);
         }
@@ -861,7 +1149,6 @@ export function useForceSimulation(
         enter
           .append('g')
           .attr('class', 'vg-graph-node')
-          .style('cursor', 'grab')
           .attr('transform', (d) => `translate(${d.x ?? 0}, ${d.y ?? 0})`),
       );
 
@@ -915,6 +1202,7 @@ export function useForceSimulation(
     showEdgeLabels,
     consumeSpawnHint,
     updateTickPositions,
+    screenToWorld,
   ]);
 
   // Auto-fit once after initial non-empty graph load settles
@@ -952,7 +1240,8 @@ export function useForceSimulation(
 
     svg
       .select<SVGGElement>('g.vg-edges')
-      .selectAll<SVGLineElement, SimLink>('line.vg-graph-edge')
+      .selectAll<SVGGElement, SimLink>('g.vg-graph-edge-group')
+      .select<SVGLineElement>('line.vg-graph-edge')
       .classed(
         'is-dimmed',
         (d) => neighborhood !== null && !neighborhood.edgeIds.has(d.id),
@@ -974,5 +1263,11 @@ export function useForceSimulation(
     zoomToNode,
     fitAll,
     reheat,
+    getNodeScreenPosition,
+    getNodeWorldPosition,
+    screenToWorld,
+    worldToScreen,
+    subscribePositions,
+    cancelDraft,
   };
 }
