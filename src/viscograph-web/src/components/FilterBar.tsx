@@ -1,16 +1,31 @@
-import { useMemo } from 'react';
+import { Route } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useGraphStore } from '../store/useGraphStore';
 import {
   ALL_NODE_TYPES,
   NODE_TYPE_META,
   type NodeType,
 } from '../types/graph';
+import { ExportMenu } from './ExportMenu';
+import { PathFinderModal } from './PathFinderModal';
+import { SkillAvailabilityPopover } from './SkillAvailabilityPopover';
+import { ViewPresetsMenu } from './ViewPresetsMenu';
 
-export function FilterBar() {
+export interface FilterBarProps {
+  onZoomToNode: (nodeId: string) => void;
+  onFitAll: () => void;
+}
+
+type OpenMenuKind = 'views' | 'available' | 'export' | null;
+
+export function FilterBar({ onZoomToNode, onFitAll }: FilterBarProps) {
   const nodesById = useGraphStore((state) => state.nodesById);
   const visibleTypes = useGraphStore((state) => state.visibleTypes);
   const toggleVisibleType = useGraphStore((state) => state.toggleVisibleType);
   const showAllTypes = useGraphStore((state) => state.showAllTypes);
+
+  const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
+  const [isPathFinderOpen, setIsPathFinderOpen] = useState(false);
 
   const counts = useMemo(() => {
     const tally = {} as Record<NodeType, number>;
@@ -26,7 +41,7 @@ export function FilterBar() {
   const isAllVisible = ALL_NODE_TYPES.every((nodeType) => visibleTypes[nodeType]);
 
   return (
-    <nav className="vg-filter-bar" aria-label="Filter graph nodes by type">
+    <nav className="vg-filter-bar" aria-label="Filter graph nodes and tools">
       <div className="vg-filter-chips vg-glass-subtle vg-scroll">
         <button
           type="button"
@@ -74,6 +89,60 @@ export function FilterBar() {
           );
         })}
       </div>
+
+      <div className="vg-filter-utils vg-glass-subtle">
+        <ViewPresetsMenu
+          isOpen={openMenu === 'views'}
+          onToggle={() =>
+            setOpenMenu((prev) => (prev === 'views' ? null : 'views'))
+          }
+          onClose={() => setOpenMenu((prev) => (prev === 'views' ? null : prev))}
+          onZoomToNode={onZoomToNode}
+        />
+
+        <SkillAvailabilityPopover
+          isOpen={openMenu === 'available'}
+          onToggle={() =>
+            setOpenMenu((prev) => (prev === 'available' ? null : 'available'))
+          }
+          onClose={() =>
+            setOpenMenu((prev) => (prev === 'available' ? null : prev))
+          }
+          onZoomToNode={onZoomToNode}
+          onFitAll={onFitAll}
+        />
+
+        <button
+          type="button"
+          className={`vg-tool-btn ${isPathFinderOpen ? 'is-active' : ''}`}
+          onClick={() => {
+            setOpenMenu(null);
+            setIsPathFinderOpen(true);
+          }}
+          title="Find shortest path between two nodes"
+        >
+          <Route size={14} aria-hidden="true" />
+          <span>Find Path</span>
+        </button>
+
+        <ExportMenu
+          isOpen={openMenu === 'export'}
+          onToggle={() =>
+            setOpenMenu((prev) => (prev === 'export' ? null : 'export'))
+          }
+          onClose={() =>
+            setOpenMenu((prev) => (prev === 'export' ? null : prev))
+          }
+        />
+      </div>
+
+      {isPathFinderOpen && (
+        <PathFinderModal
+          onClose={() => setIsPathFinderOpen(false)}
+          onFitAll={onFitAll}
+          onZoomToNode={onZoomToNode}
+        />
+      )}
     </nav>
   );
 }

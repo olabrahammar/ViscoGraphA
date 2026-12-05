@@ -83,11 +83,15 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>(function GraphCanvas(
   const selectedNodeId = useGraphStore((state) => state.selectedNodeId);
   const focusDepth = useGraphStore((state) => state.focusDepth);
   const pinnedNodeIds = useGraphStore((state) => state.pinnedNodeIds);
+  const customHighlight = useGraphStore((state) => state.customHighlight);
   const setMode = useGraphStore((state) => state.setMode);
   const selectNode = useGraphStore((state) => state.selectNode);
   const setFocusDepth = useGraphStore((state) => state.setFocusDepth);
   const togglePinNode = useGraphStore((state) => state.togglePinNode);
   const showAllTypes = useGraphStore((state) => state.showAllTypes);
+  const clearCustomHighlight = useGraphStore(
+    (state) => state.clearCustomHighlight,
+  );
 
   const [draftEdge, setDraftEdge] = useState<DraftEdgeState | null>(null);
   const [authoring, setAuthoring] = useState<AuthoringState | null>(null);
@@ -250,7 +254,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>(function GraphCanvas(
   ]);
 
   // Global Escape key priority:
-  // active rubber-band draft -> open authoring popover/modal -> edit mode -> selectedNodeId
+  // active rubber-band draft -> open authoring popover/modal -> edit mode -> customHighlight -> selectedNodeId
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') {
@@ -275,6 +279,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>(function GraphCanvas(
         return;
       }
 
+      if (customHighlight !== null) {
+        event.preventDefault();
+        clearCustomHighlight();
+        return;
+      }
+
       if (selectedNodeId !== null) {
         event.preventDefault();
         selectNode(null);
@@ -289,9 +299,11 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>(function GraphCanvas(
     draftEdge,
     effectiveAuthoring,
     mode,
+    customHighlight,
     selectedNodeId,
     cancelDraft,
     setMode,
+    clearCustomHighlight,
     selectNode,
   ]);
 
@@ -510,6 +522,33 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>(function GraphCanvas(
             className="vg-focus-clear-btn"
             onClick={() => selectNode(null)}
             title="Clear selection"
+          >
+            <X size={13} aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+        </div>
+      )}
+
+      {customHighlight && !selectedNode && (
+        <div
+          className="vg-focus-pill vg-highlight-pill vg-glass"
+          role="region"
+          aria-label="Active graph highlight"
+        >
+          <div className="vg-focus-pill-name">
+            <span
+              className={`vg-highlight-dot is-${customHighlight.kind}`}
+              aria-hidden="true"
+            />
+            <span className="vg-focus-label">Highlight:</span>
+            <strong title={customHighlight.label}>{customHighlight.label}</strong>
+          </div>
+
+          <button
+            type="button"
+            className="vg-focus-clear-btn"
+            onClick={clearCustomHighlight}
+            title="Clear highlight (Esc)"
           >
             <X size={13} aria-hidden="true" />
             <span>Clear</span>

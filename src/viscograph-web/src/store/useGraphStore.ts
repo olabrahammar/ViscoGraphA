@@ -28,6 +28,19 @@ export interface ToastItem {
   message: string;
 }
 
+export interface CustomHighlight {
+  label: string;
+  kind: 'path' | 'availability';
+  nodeIds: string[];
+  edgeIds: string[];
+}
+
+export interface ViewPresetInput {
+  visibleTypes: Record<NodeType, boolean>;
+  selectedNodeId?: string | null;
+  focusDepth?: FocusDepth;
+}
+
 export interface GraphState {
   // Server data
   currentUser: UserDto | null;
@@ -49,6 +62,7 @@ export interface GraphState {
   showEdgeLabels: boolean;
   pinnedNodeIds: Record<string, boolean>;
   spawnHints: Record<string, SpawnCoords>;
+  customHighlight: CustomHighlight | null;
   toasts: ToastItem[];
 
   // Actions
@@ -63,6 +77,9 @@ export interface GraphState {
   setFocusDepth: (depth: FocusDepth) => void;
   toggleVisibleType: (nodeType: NodeType) => void;
   showAllTypes: () => void;
+  applyViewPreset: (preset: ViewPresetInput) => void;
+  setCustomHighlight: (highlight: CustomHighlight | null) => void;
+  clearCustomHighlight: () => void;
   setShowEdgeLabels: (show: boolean) => void;
   togglePinNode: (nodeId: string) => void;
   clearAllPins: () => void;
@@ -118,6 +135,7 @@ const INITIAL_DATA_AND_UI = {
   showEdgeLabels: true,
   pinnedNodeIds: {} as Record<string, boolean>,
   spawnHints: {} as Record<string, SpawnCoords>,
+  customHighlight: null as CustomHighlight | null,
   toasts: [] as ToastItem[],
 };
 
@@ -234,7 +252,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   setMode: (mode) => set({ mode }),
 
-  selectNode: (nodeId) => set({ selectedNodeId: nodeId }),
+  selectNode: (nodeId) =>
+    set((state) => ({
+      selectedNodeId: nodeId,
+      customHighlight: nodeId !== null ? null : state.customHighlight,
+    })),
 
   setFocusDepth: (depth) => set({ focusDepth: depth }),
 
@@ -247,6 +269,39 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     })),
 
   showAllTypes: () => set({ visibleTypes: createAllVisibleTypes() }),
+
+  applyViewPreset: ({ visibleTypes, selectedNodeId, focusDepth }) =>
+    set((state) => {
+      const nextVisibleTypes = { ...visibleTypes };
+      const nextFocusDepth = focusDepth ?? state.focusDepth;
+      let nextSelectedNodeId = state.selectedNodeId;
+      let nextCustomHighlight = state.customHighlight;
+
+      if (selectedNodeId !== undefined) {
+        nextSelectedNodeId =
+          selectedNodeId && state.nodesById[selectedNodeId]
+            ? selectedNodeId
+            : null;
+        if (nextSelectedNodeId !== null) {
+          nextCustomHighlight = null;
+        }
+      }
+
+      return {
+        visibleTypes: nextVisibleTypes,
+        selectedNodeId: nextSelectedNodeId,
+        focusDepth: nextFocusDepth,
+        customHighlight: nextCustomHighlight,
+      };
+    }),
+
+  setCustomHighlight: (highlight) =>
+    set((state) => ({
+      customHighlight: highlight,
+      selectedNodeId: highlight ? null : state.selectedNodeId,
+    })),
+
+  clearCustomHighlight: () => set({ customHighlight: null }),
 
   setShowEdgeLabels: (show) => set({ showEdgeLabels: show }),
 

@@ -20,6 +20,7 @@ import {
   getCollideRadius,
   getInitials,
   getNodeGeometry,
+  getPersonWorkloadCue,
   truncateLabel,
   type SimLink,
   type SimNode,
@@ -52,16 +53,32 @@ function renderNodeShapeContent(
 
   group.selectAll('*').remove();
 
-  // Selection ring (styled via CSS when .is-selected is present)
+  // Selection ring (styled via CSS when .is-selected or .is-highlighted is present)
   if (geom.kind === 'circle') {
+    const projectCount = node.activeProjectCount ?? 0;
+    const workloadCue =
+      node.type === 'Person' ? getPersonWorkloadCue(projectCount) : null;
+
     group
       .append('circle')
       .attr('class', 'vg-node-selection-ring')
-      .attr('r', geom.radius + 5)
+      .attr('r', geom.radius + 6)
       .attr('fill', 'none')
       .attr('stroke', meta.border)
       .attr('stroke-width', 2)
       .attr('stroke-opacity', 0);
+
+    if (workloadCue) {
+      group
+        .append('circle')
+        .attr('class', 'vg-node-allocation-ring')
+        .attr('r', geom.radius + 3)
+        .attr('fill', 'none')
+        .attr('stroke', workloadCue.ringStroke)
+        .attr('stroke-width', 1.5)
+        .attr('stroke-opacity', 0.72)
+        .attr('pointer-events', 'none');
+    }
 
     group
       .append('circle')
@@ -87,35 +104,35 @@ function renderNodeShapeContent(
       .append('text')
       .attr('class', 'vg-node-sublabel')
       .attr('text-anchor', 'middle')
-      .attr('y', geom.radius + 14)
+      .attr('y', geom.radius + 15)
       .attr('fill', '#e2e8f0')
       .attr('font-size', '11px')
       .attr('font-weight', '500')
       .attr('pointer-events', 'none')
       .text(truncateLabel(node.name, 18));
 
-    if ((node.activeProjectCount ?? 0) > 0) {
+    if (workloadCue) {
       const badge = group
         .append('g')
         .attr('class', 'vg-node-count-badge')
-        .attr('transform', `translate(${geom.radius - 3}, ${-geom.radius + 3})`)
+        .attr('transform', `translate(${geom.radius - 2}, ${-geom.radius + 2})`)
         .attr('pointer-events', 'none');
 
       badge
         .append('circle')
         .attr('r', 8)
         .attr('fill', '#0f172a')
-        .attr('stroke', '#34d399')
-        .attr('stroke-width', 1.4);
+        .attr('stroke', workloadCue.badgeStroke)
+        .attr('stroke-width', 1.5);
 
       badge
         .append('text')
         .attr('text-anchor', 'middle')
         .attr('dominant-baseline', 'central')
-        .attr('fill', '#6ee7b7')
+        .attr('fill', workloadCue.badgeText)
         .attr('font-size', '9px')
         .attr('font-weight', '700')
-        .text(String(node.activeProjectCount));
+        .text(String(projectCount));
     }
   } else {
     const halfW = geom.width / 2;
@@ -294,7 +311,14 @@ function renderNodeShapeContent(
     .attr('r', 2.2)
     .attr('fill', '#fbbf24');
 
-  group.append('title').text(`${node.name} · ${meta.label}`);
+  let titleText = `${node.name} · ${meta.label}`;
+  if (node.type === 'Person') {
+    const count = node.activeProjectCount ?? 0;
+    const cue = getPersonWorkloadCue(count);
+    const projectWord = count === 1 ? 'active project' : 'active projects';
+    titleText = `${node.name} · ${meta.label} · ${count} ${projectWord} (${cue.label})`;
+  }
+  group.append('title').text(titleText);
 }
 
 export interface DraftEdgeState {
@@ -379,6 +403,7 @@ export function useForceSimulation(
   const pinnedNodeIds = useGraphStore((state) => state.pinnedNodeIds);
   const selectedNodeId = useGraphStore((state) => state.selectedNodeId);
   const focusDepth = useGraphStore((state) => state.focusDepth);
+  const customHighlight = useGraphStore((state) => state.customHighlight);
   const showEdgeLabels = useGraphStore((state) => state.showEdgeLabels);
   const mode = useGraphStore((state) => state.mode);
   const selectNode = useGraphStore((state) => state.selectNode);
@@ -460,6 +485,16 @@ export function useForceSimulation(
       neighborhood: focus,
     };
   }, [nodesById, edgesById, visibleTypes, selectedNodeId, focusDepth]);
+
+  const customHighlightSets = useMemo(() => {
+    if (!customHighlight) {
+      return null;
+    }
+    return {
+      nodeIds: new Set(customHighlight.nodeIds),
+      edgeIds: new Set(customHighlight.edgeIds),
+    };
+  }, [customHighlight]);
 
   const schedulePositionNotify = useCallback(() => {
     if (
@@ -1154,7 +1189,8 @@ export function useForceSimulation(
 
     nodeSelection.each(function (d) {
       const el = d3.select<SVGGElement, SimNode>(this);
-      const sig = `${d.type}|${d.name}|${Boolean(d.isSubproject)}|${d.activeProjectCount ?? 0}`;
+      const countKey = d.type === 'Person' ? (d.activeProjectCount ?? 0) : '';
+      const sig = `${d.type}|${d.name}|${Boolean(d.isSubproject)}|${countKey}`;
       if (el.attr('data-render-sig') !== sig) {
         el.attr('data-render-sig', sig);
         renderNodeShapeContent(el, d);
@@ -1219,7 +1255,7 @@ export function useForceSimulation(
     };
   }, [visibleNodes.length, fitAll]);
 
-  // Apply selection, pin glyph, and neighborhood dimming classes without restarting physics
+  // Apply selection, pin glyph, custom highlight, and neighborhood dimming classes without restarting physics
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) {
@@ -1227,6 +1263,7 @@ export function useForceSimulation(
     }
 
     const svg = d3.select(svgEl);
+    const activeHighlight = neighborhood === null ? customHighlightSets : null;
 
     svg
       .select<SVGGElement>('g.vg-nodes')
@@ -1234,30 +1271,68 @@ export function useForceSimulation(
       .classed('is-selected', (d) => d.id === selectedNodeId)
       .classed('is-pinned', (d) => Boolean(pinnedNodeIds[d.id]))
       .classed(
-        'is-dimmed',
-        (d) => neighborhood !== null && !neighborhood.nodeIds.has(d.id),
-      );
+        'is-highlighted',
+        (d) => activeHighlight !== null && activeHighlight.nodeIds.has(d.id),
+      )
+      .classed('is-dimmed', (d) => {
+        if (neighborhood !== null) {
+          return !neighborhood.nodeIds.has(d.id);
+        }
+        if (activeHighlight !== null) {
+          return !activeHighlight.nodeIds.has(d.id);
+        }
+        return false;
+      });
 
     svg
       .select<SVGGElement>('g.vg-edges')
       .selectAll<SVGGElement, SimLink>('g.vg-graph-edge-group')
       .select<SVGLineElement>('line.vg-graph-edge')
       .classed(
-        'is-dimmed',
-        (d) => neighborhood !== null && !neighborhood.edgeIds.has(d.id),
+        'is-highlighted',
+        (d) => activeHighlight !== null && activeHighlight.edgeIds.has(d.id),
       )
-      .attr('stroke-width', (d) =>
-        neighborhood !== null && neighborhood.edgeIds.has(d.id) ? 2.15 : 1.65,
-      );
+      .classed('is-dimmed', (d) => {
+        if (neighborhood !== null) {
+          return !neighborhood.edgeIds.has(d.id);
+        }
+        if (activeHighlight !== null) {
+          return !activeHighlight.edgeIds.has(d.id);
+        }
+        return false;
+      })
+      .attr('stroke-width', (d) => {
+        if (neighborhood !== null && neighborhood.edgeIds.has(d.id)) {
+          return 2.15;
+        }
+        if (activeHighlight !== null && activeHighlight.edgeIds.has(d.id)) {
+          return 2.6;
+        }
+        return 1.65;
+      });
 
     svg
       .select<SVGGElement>('g.vg-edge-labels')
       .selectAll<SVGGElement, SimLink>('g.vg-graph-edge-label')
-      .classed(
-        'is-dimmed',
-        (d) => neighborhood !== null && !neighborhood.edgeIds.has(d.id),
-      );
-  }, [svgRef, selectedNodeId, pinnedNodeIds, neighborhood, visibleNodes, visibleEdges, showEdgeLabels]);
+      .classed('is-dimmed', (d) => {
+        if (neighborhood !== null) {
+          return !neighborhood.edgeIds.has(d.id);
+        }
+        if (activeHighlight !== null) {
+          return !activeHighlight.edgeIds.has(d.id);
+        }
+        return false;
+      });
+  }, [
+    svgRef,
+    selectedNodeId,
+    pinnedNodeIds,
+    neighborhood,
+    customHighlightSets,
+    visibleNodes,
+    visibleEdges,
+    showEdgeLabels,
+  ]);
 
   return {
     zoomToNode,

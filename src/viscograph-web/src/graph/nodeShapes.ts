@@ -52,6 +52,39 @@ export function getNodeGeometry(
   }
 }
 
+export interface WorkloadCue {
+  label: 'Available' | 'Balanced' | 'High load';
+  ringStroke: string;
+  badgeStroke: string;
+  badgeText: string;
+}
+
+export function getPersonWorkloadCue(activeProjectCount: number): WorkloadCue {
+  if (activeProjectCount <= 0) {
+    return {
+      label: 'Available',
+      ringStroke: '#10b981',
+      badgeStroke: '#10b981',
+      badgeText: '#6ee7b7',
+    };
+  }
+  if (activeProjectCount <= 2) {
+    return {
+      label: 'Balanced',
+      ringStroke: '#6366f1',
+      badgeStroke: '#6366f1',
+      badgeText: '#a5b4fc',
+    };
+  }
+  const isVeryHigh = activeProjectCount >= 4;
+  return {
+    label: 'High load',
+    ringStroke: isVeryHigh ? '#f43f5e' : '#f59e0b',
+    badgeStroke: isVeryHigh ? '#f43f5e' : '#f59e0b',
+    badgeText: isVeryHigh ? '#fda4af' : '#fcd34d',
+  };
+}
+
 export function getCollideRadius(type: NodeType, isSubproject = false): number {
   const geom = getNodeGeometry(type, isSubproject);
   if (geom.kind === 'circle') {

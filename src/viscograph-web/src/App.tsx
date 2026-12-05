@@ -191,7 +191,7 @@ function WorkspaceShell() {
     <div className="vg-workspace vg-canvas-bg">
       <div className="vg-top-chrome">
         <TopToolbar onZoomToNode={handleZoomToNode} onFitAll={handleFitAll} />
-        <FilterBar />
+        <FilterBar onZoomToNode={handleZoomToNode} onFitAll={handleFitAll} />
       </div>
 
       <main className="vg-workspace-main">
